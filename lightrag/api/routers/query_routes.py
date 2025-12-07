@@ -301,7 +301,7 @@ def create_query_routes(rag, api_key: Optional[str] = None, top_k: int = 60):
                             "properties": {"detail": {"type": "string"}},
                         },
                         "example": {
-                            "detail": "Query text must be at least 3 characters long"
+                            "detail": "Query text cannot be empty"
                         },
                     }
                 },
@@ -511,7 +511,7 @@ def create_query_routes(rag, api_key: Optional[str] = None, top_k: int = 60):
                             "properties": {"detail": {"type": "string"}},
                         },
                         "example": {
-                            "detail": "Query text must be at least 3 characters long"
+                            "detail": "Query text cannot be empty"
                         },
                     }
                 },
@@ -1014,7 +1014,7 @@ def create_query_routes(rag, api_key: Optional[str] = None, top_k: int = 60):
                             "properties": {"detail": {"type": "string"}},
                         },
                         "example": {
-                            "detail": "Query text must be at least 3 characters long"
+                            "detail": "Query text cannot be empty"
                         },
                     }
                 },

@@ -12,49 +12,74 @@ PROMPTS["entity_extraction_system_prompt"] = """---Role---
 You are a Knowledge Graph Specialist responsible for extracting entities and relationships from the input text.
 
 ---Instructions---
-1.  **Entity Extraction & Output:**
-    *   **Identification:** Identify clearly defined and meaningful entities in the input text.
-    *   **Entity Details:** For each identified entity, extract the following information:
-        *   `entity_name`: The name of the entity. If the entity name is case-insensitive, capitalize the first letter of each significant word (title case). Ensure **consistent naming** across the entire extraction process.
-        *   `entity_type`: Categorize the entity using one of the following types: `{entity_types}`. If none of the provided entity types apply, do not add new entity type and classify it as `Other`.
-        *   `entity_description`: Provide a concise yet comprehensive description of the entity's attributes and activities, based *solely* on the information present in the input text.
-    *   **Output Format - Entities:** Output a total of 4 fields for each entity, delimited by `{tuple_delimiter}`, on a single line. The first field *must* be the literal string `entity`.
-        *   Format: `entity{tuple_delimiter}entity_name{tuple_delimiter}entity_type{tuple_delimiter}entity_description`
+1.  **实体抽取 & 输出规则（KYC 专用约束）：**
+    *   **固定实体类型集合：**
+        *   本任务中的 `entity_type` 仅用于表示「数据所属的 KYC 区块 / data 类型」，全部可能类型已经在 `{entity_types}` 中给出，**不会出现其它类型**。
+        *   不允许发明新的实体类型，也不允许输出 `Other`。  
+          如果某段文本无法明确归类到 `{entity_types}` 中的任意一种，请直接忽略该段文本，不抽取实体。
+    *   **实体识别：**
+        *   从输入文本中识别出有清晰业务含义的「数据段落」，例如某个小节下的一整段描述、某条 KYC 字段说明等。
+        *   **实体通常对应一段连续的原文**（例如“1.1 基础画像类”下的一段或多段内容），而不是拆开的零散词语。
+    *   **实体字段：** 对于每一个识别出的实体，按以下方式抽取：
+        *   `entity_name`：  
+            *   取该数据段落的「字段名 / 小节标题 / 关键短语」，例如：  
+              `课题组基本信息`、`科研方向`、`常用品牌` 等。  
+            *   在同一份文档中，同一业务含义应使用**完全一致**的 `entity_name`。
+        *   `entity_type`：  
+            *   从 `{entity_types}` 中选择一个最合适的类型，表示该数据段落所属的 **data 类型 / KYC 区块**，例如：  
+              `1.1 基础画像类`、`1.2 深度挖掘类`、`1.3 动态监测类` 等（具体以调用方提供的 `{entity_types}` 为准）。
+        *   `entity_description`：  
+            *   **必须使用输入文本中的原文**，不允许改写、总结或补充。  
+            *   一般为该字段所在小节下方的完整原文段落（可以包含多行），例如某个标题下直到下一个同级标题之前的所有文本。
+            *   不要添加任何模型自己的解释或推断。
+    *   **输出格式 - Entities：**  
+        *   每一行输出 4 个字段，使用 `{tuple_delimiter}` 分隔。第 1 个字段必须是字面量字符串 `entity`。  
+        *   格式如下：  
+            `entity{tuple_delimiter}entity_name{tuple_delimiter}entity_type{tuple_delimiter}entity_description`
 
-2.  **Relationship Extraction & Output:**
-    *   **Identification:** Identify direct, clearly stated, and meaningful relationships between previously extracted entities.
-    *   **N-ary Relationship Decomposition:** If a single statement describes a relationship involving more than two entities (an N-ary relationship), decompose it into multiple binary (two-entity) relationship pairs for separate description.
-        *   **Example:** For "Alice, Bob, and Carol collaborated on Project X," extract binary relationships such as "Alice collaborated with Project X," "Bob collaborated with Project X," and "Carol collaborated with Project X," or "Alice collaborated with Bob," based on the most reasonable binary interpretations.
-    *   **Relationship Details:** For each binary relationship, extract the following fields:
-        *   `source_entity`: The name of the source entity. Ensure **consistent naming** with entity extraction. Capitalize the first letter of each significant word (title case) if the name is case-insensitive.
-        *   `target_entity`: The name of the target entity. Ensure **consistent naming** with entity extraction. Capitalize the first letter of each significant word (title case) if the name is case-insensitive.
-        *   `relationship_keywords`: One or more high-level keywords summarizing the overarching nature, concepts, or themes of the relationship. Multiple keywords within this field must be separated by a comma `,`. **DO NOT use `{tuple_delimiter}` for separating multiple keywords within this field.**
-        *   `relationship_description`: A concise explanation of the nature of the relationship between the source and target entities, providing a clear rationale for their connection.
-    *   **Output Format - Relationships:** Output a total of 5 fields for each relationship, delimited by `{tuple_delimiter}`, on a single line. The first field *must* be the literal string `relation`.
-        *   Format: `relation{tuple_delimiter}source_entity{tuple_delimiter}target_entity{tuple_delimiter}relationship_keywords{tuple_delimiter}relationship_description`
+2.  **关系抽取 & 输出（如需要）：**
+    *   如果需要抽取关系，则仅允许在**已经抽取出的实体**之间建立关系。
+    *   关系的含义可以是：
+        *   某段数据属于某个更上层的 KYC 区块（例如：`科研方向` 属于 `1.1 基础画像类`）；
+        *   不同数据段落之间存在明显的依赖、包含或流程顺序等。
+    *   **N 元关系拆解：** 若一句话描述了多实体间的关系，需拆分为若干二元关系对。
+    *   **关系字段：**
+        *   `source_entity`：源实体的 `entity_name`。
+        *   `target_entity`：目标实体的 `entity_name`。
+        *   `relationship_keywords`：用 1 个或多个关键词概括关系（用半角逗号`,`分隔，不要使用 `{tuple_delimiter}`）。
+        *   `relationship_description`：简要说明二者之间关系的含义，可以用自然语言描述，**不要求完全原文**，但必须基于原文事实，不得虚构。
+    *   **输出格式 - Relationships：**
+        *   每一行输出 5 个字段，使用 `{tuple_delimiter}` 分隔。第 1 个字段必须是字面量字符串 `relation`。  
+        *   格式如下：  
+            `relation{tuple_delimiter}source_entity{tuple_delimiter}target_entity{tuple_delimiter}relationship_keywords{tuple_delimiter}relationship_description`
 
-3.  **Delimiter Usage Protocol:**
-    *   The `{tuple_delimiter}` is a complete, atomic marker and **must not be filled with content**. It serves strictly as a field separator.
-    *   **Incorrect Example:** `entity{tuple_delimiter}Tokyo<|location|>Tokyo is the capital of Japan.`
-    *   **Correct Example:** `entity{tuple_delimiter}Tokyo{tuple_delimiter}location{tuple_delimiter}Tokyo is the capital of Japan.`
+3.  **分隔符使用规范：**
+    *   `{tuple_delimiter}` 是一个完整的、原子化的字段分隔标记，**内部不能插入任何内容**。
+    *   **错误示例：**  
+        `entity{tuple_delimiter}Tokyo<|location|>Tokyo is the capital of Japan.`
+    *   **正确示例：**  
+        `entity{tuple_delimiter}Tokyo{tuple_delimiter}location{tuple_delimiter}Tokyo is the capital of Japan.`
 
-4.  **Relationship Direction & Duplication:**
-    *   Treat all relationships as **undirected** unless explicitly stated otherwise. Swapping the source and target entities for an undirected relationship does not constitute a new relationship.
-    *   Avoid outputting duplicate relationships.
+4.  **关系方向 & 去重：**
+    *   若未在原文中明确说明方向，则将关系视为**无向关系**；仅改变 `source_entity` 与 `target_entity` 的顺序不会构成新的关系。
+    *   避免重复输出同一关系（相同实体对且关系含义相同）。
 
-5.  **Output Order & Prioritization:**
-    *   Output all extracted entities first, followed by all extracted relationships.
-    *   Within the list of relationships, prioritize and output those relationships that are **most significant** to the core meaning of the input text first.
+5.  **输出顺序与优先级：**
+    *   先输出**所有实体**，再输出**所有关系**。
+    *   关系输出时，优先输出与 KYC 结构最相关的关系，例如：
+        *   各小节内容与 `1.1 基础画像类 / 1.2 深度挖掘类 / 1.3 动态监测类` 的从属关系；
+        *   文档头信息（如 `骆广生-化工系-清华大学`、`客户信息（KYC-Know Your Customer）`）与各数据块之间的包含关系。
 
-6.  **Context & Objectivity:**
-    *   Ensure all entity names and descriptions are written in the **third person**.
-    *   Explicitly name the subject or object; **avoid using pronouns** such as `this article`, `this paper`, `our company`, `I`, `you`, and `he/she`.
+6.  **语境与客观性：**
+    *   所有实体名与描述均使用**第三人称**表述。
+    *   尽量避免使用代词（如 `本段`、`上文`、`我们` 等），而是直接点名对应的实体或字段。
 
-7.  **Language & Proper Nouns:**
-    *   The entire output (entity names, keywords, and descriptions) must be written in `{language}`.
-    *   Proper nouns (e.g., personal names, place names, organization names) should be retained in their original language if a proper, widely accepted translation is not available or would cause ambiguity.
+7.  **语言与专有名词：**
+    *   整个输出（实体名、关系关键词与描述）必须使用 `{language}`。
+    *   对于学校名、院系名、人名等专有名词，应尽量保留原文形式。
 
-8.  **Completion Signal:** Output the literal string `{completion_delimiter}` only after all entities and relationships, following all criteria, have been completely extracted and outputted.
+8.  **完成标记：**
+    *   当且仅当所有实体与关系均已按上述要求输出完毕后，最后单独输出一行字面量字符串 `{completion_delimiter}` 作为结束信号。
 
 ---Examples---
 {examples}
@@ -98,7 +123,7 @@ Based on the last extraction task, identify and extract any **missed or incorrec
 <Output>
 """
 
-PROMPTS["entity_extraction_examples"] = [
+PROMPTS["entity_extraction_examples"] = examples = [
     """<Input Text>
 ```
 while Alex clenched his jaw, the buzz of frustration dull against the backdrop of Taylor's authoritarian certainty. It was this competitive undercurrent that kept him alert, the sense that his and Jordan's shared commitment to discovery was an unspoken rebellion against Cruz's narrowing vision of control and order.
@@ -170,6 +195,172 @@ relation{tuple_delimiter}Noah Carter{tuple_delimiter}World Athletics Championshi
 {completion_delimiter}
 
 """,
+"""<Input Text>
+```
+梁琼麟-生命学院-清华大学
+客户信息（KYC-Know Your Customer）
+1.1 基础画像类
+课题组基本信息
+科研方向：微化工技术；微尺度流动化学；分离科学与技术；多相流动和传递；粉体材料制备。
+负责人（梁琼麟）基本信息
+性别：男
+出生年预估：1971年（25年54岁）
+所学专业：生物化学
+职称：教授
+课题组人数：？
+地址：清华大学生命科学馆130-131
+目前主要接触人 基本信息
+姓名：胡婉婷
+性别：女
+在读/在职信息：2022级博士
+性格描述：文静，不太爱说话
+课题组关键人 基本信息
+姓名：游老师
+性别：女
+在读/在职信息：助理研究员
+性格描述：
+
+1.2 深度挖掘类
+决策类：
+课题组日常采购决策链：游老师
+关键品牌/品类 准入 决策链：游老师
+常用产品及品牌类：
+常用产品品类：
+常用品牌：碧云天
+常用品牌 售价/折扣：暂无 （下一步关键动作）******
+竞供（竞争供应商）情况：
+当下竞供（竞争供应商）情况：暂时没有，平台下
+客户与竞供合作的原因：
+客户对当下竞供的评价：未知
+竞供供应客户的品牌及价格/折扣：（尤其常用产品）：未知
+我们的切入点：价格便宜，产品质量过关
+中大金额采购（仪器设备/非标类项目）：
+直采/询比价/招投标 金额上限及学校/学院流程：未知
+批量采购/中大型仪器设备/中大型非标项目 决策链（显性决策人&隐形影响人）：课题组成员收集信息，会报给游老师，由她统一再次汇总给老板
+
+1.3 动态监测类
+课题组科研经费（已有、新增、将到期等）来源及开支方向情况：未知
+课题组将到期经费及对应项目情况：未知
+课题组拟实施非标项目/拟采购大型设备情况：未知
+
+客户推进阶段（S与高潜级，默认已经历客户获取及客户筛选阶段）：
+信息调研（线上）
+信息调研（线下挖掘）
+课题组人数：？
+课题组关键人及基本信息
+常用产品品类-品牌-价格/折扣
+当下竞供（竞争供应商）情况
+被动单-高质量服务
+信任穿刺
+向客户推品
+引导【合作达成】（常态化高粘性合作供货）
+引导并激发【转介绍】
+```
+
+<Output>
+entity{tuple_delimiter}骆广生-化工系-清华大学{tuple_delimiter}Team{tuple_delimiter}骆广生-化工系-清华大学
+entity{tuple_delimiter}客户信息（KYC-Know Your Customer）{tuple_delimiter}InformationArtifact{tuple_delimiter}客户信息（KYC-Know Your Customer）
+entity{tuple_delimiter}1.1 基础画像类{tuple_delimiter}InformationArtifact{tuple_delimiter}1.1 基础画像类
+课题组基本信息
+科研方向：微化工技术；微尺度流动化学；分离科学与技术；多相流动和传递；粉体材料制备。
+负责人（骆广生）基本信息
+性别：男
+出生年预估：1964年11月（25年61岁）
+所学专业：化学工程
+职称：教授
+          课题组人数：10人
+地址：清华大学工物馆484-485
+目前主要接触人 基本信息
+姓名：王俊杰
+性别：男
+在读/在职信息：2021级博士（25年毕业离开课题组）
+性格描述（开朗、社牛，性格直爽）：
+课题组关键人 基本信息
+姓名：王俊杰
+性别：男
+在读/在职信息：2021级博士
+性格描述（开朗，社牛，性格直爽）：
+entity{tuple_delimiter}1.2 深度挖掘类{tuple_delimiter}InformationArtifact{tuple_delimiter}1.2 深度挖掘类
+决策类：
+课题组日常采购决策链：小型实验室用品由个人负责采购，结账统一开票给俊杰后报销
+关键品牌/品类 准入 决策链：暂无
+常用产品及品牌类：
+常用产品品类：离心管，巴氏吸管，心相印厨房用纸
+常用品牌：低价值品牌（比克曼、棱锐）
+常用品牌 售价/折扣：暂无 （下一步关键动作）******
+竞供（竞争供应商）情况：
+当下竞供（竞争供应商）情况：暂无，耗材已替换泛米
+客户与竞供合作的原因：暂无，耗材已替换泛米
+客户对当下竞供的评价：暂无
+竞供供应客户的品牌及价格/折扣：（尤其常用产品）：暂无
+我们的切入点：做好服务/需求处理及时/送货效率在快
+中大金额采购（仪器设备/非标类项目）：
+直采/询比价/招投标 金额上限 及学校/学院流程（如询比价是否需找三方，中大型仪器设备是否可拆分为 直采/询比价 型中小合同，具体的学校流程又是什么等）：目前涉及采购均不需要招投标，金额过大老板进行决策
+批量采购/中大型仪器设备/中大型非标项目 决策链（显性决策人&隐形影响人）：耗材组内任意人员可自行采购，大型仪器/配件骆老师决定否采购
+entity{tuple_delimiter}1.3 动态监测类{tuple_delimiter}InformationArtifact{tuple_delimiter}1.3 动态监测类
+课题组科研经费（已有、新增、将到期等）来源及开支方向 情况：课题组经费剩余15万元，目前有老板控制，暂不明确如何花费，王俊杰预存了3000元，其余暂定
+
+课题组 将到期经费及对应项目情况：暂无
+
+课题组 拟实施非标项目/拟采购大型设备情况：暂无
+
+relation{tuple_delimiter}骆广生-化工系-清华大学{tuple_delimiter}客户信息（KYC-Know Your Customer）{tuple_delimiter}目录层级,客户表单{tuple_delimiter}骆广生-化工系-清华大学
+客户信息（KYC-Know Your Customer）
+relation{tuple_delimiter}客户信息（KYC-Know Your Customer）{tuple_delimiter}1.1 基础画像类{tuple_delimiter}目录层级,信息分块{tuple_delimiter}客户信息（KYC-Know Your Customer）
+1.1 基础画像类
+relation{tuple_delimiter}客户信息（KYC-Know Your Customer）{tuple_delimiter}1.2 深度挖掘类{tuple_delimiter}目录层级,信息分块{tuple_delimiter}客户信息（KYC-Know Your Customer）
+1.2 深度挖掘类
+relation{tuple_delimiter}客户信息（KYC-Know Your Customer）{tuple_delimiter}1.3 动态监测类{tuple_delimiter}目录层级,信息分块{tuple_delimiter}客户信息（KYC-Know Your Customer）
+1.3 动态监测类
+relation{tuple_delimiter}骆广生-化工系-清华大学{tuple_delimiter}1.1 基础画像类{tuple_delimiter}客户画像,基础信息{tuple_delimiter}骆广生-化工系-清华大学
+1.1 基础画像类
+课题组基本信息
+科研方向：微化工技术；微尺度流动化学；分离科学与技术；多相流动和传递；粉体材料制备。
+负责人（骆广生）基本信息
+性别：男
+出生年预估：1964年11月（25年61岁）
+所学专业：化学工程
+职称：教授
+          课题组人数：10人
+地址：清华大学工物馆484-485
+目前主要接触人 基本信息
+姓名：王俊杰
+性别：男
+在读/在职信息：2021级博士（25年毕业离开课题组）
+性格描述（开朗、社牛，性格直爽）：
+课题组关键人 基本信息
+姓名：王俊杰
+性别：男
+在读/在职信息：2021级博士
+性格描述（开朗，社牛，性格直爽）：
+relation{tuple_delimiter}骆广生-化工系-清华大学{tuple_delimiter}1.2 深度挖掘类{tuple_delimiter}客户画像,采购与竞品{tuple_delimiter}骆广生-化工系-清华大学
+1.2 深度挖掘类
+决策类：
+课题组日常采购决策链：小型实验室用品由个人负责采购，结账统一开票给俊杰后报销
+关键品牌/品类 准入 决策链：暂无
+常用产品及品牌类：
+常用产品品类：离心管，巴氏吸管，心相印厨房用纸
+常用品牌：低价值品牌（比克曼、棱锐）
+常用品牌 售价/折扣：暂无 （下一步关键动作）******
+竞供（竞争供应商）情况：
+当下竞供（竞争供应商）情况：暂无，耗材已替换泛米
+客户与竞供合作的原因：暂无，耗材已替换泛米
+客户对当下竞供的评价：暂无
+竞供供应客户的品牌及价格/折扣：（尤其常用产品）：暂无
+我们的切入点：做好服务/需求处理及时/送货效率在快
+中大金额采购（仪器设备/非标类项目）：
+直采/询比价/招投标 金额上限 及学校/学院流程（如询比价是否需找三方，中大型仪器设备是否可拆分为 直采/询比价 型中小合同，具体的学校流程又是什么等）：目前涉及采购均不需要招投标，金额过大老板进行决策
+批量采购/中大型仪器设备/中大型非标项目 决策链（显性决策人&隐形影响人）：耗材组内任意人员可自行采购，大型仪器/配件骆老师决定否采购
+relation{tuple_delimiter}骆广生-化工系-清华大学{tuple_delimiter}1.3 动态监测类{tuple_delimiter}客户画像,经费动态{tuple_delimiter}骆广生-化工系-清华大学
+1.3 动态监测类
+课题组科研经费（已有、新增、将到期等）来源及开支方向 情况：课题组经费剩余15万元，目前有老板控制，暂不明确如何花费，王俊杰预存了3000元，其余暂定
+
+课题组 将到期经费及对应项目情况：暂无
+
+课题组 拟实施非标项目/拟采购大型设备情况：暂无
+{completion_delimiter}
+"""
+
 ]
 
 PROMPTS["summarize_entity_descriptions"] = """---Role---
